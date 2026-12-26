@@ -11,6 +11,12 @@ have, whether "Remember me" works, and how long a session really lasts. That
 helps with problems like [home-assistant/core#199268](https://github.com/home-assistant/core/issues/199268),
 where Volvo sessions end after 12 hours.
 
+> [!IMPORTANT]
+> go-volvo has only been tested on macOS so far. The Linux and Windows builds
+> are made by the same pipeline but have not been tried on real machines.
+> Bug reports from any platform are welcome: please
+> [open an issue](https://github.com/trickyearlobe/go-volvo/issues).
+
 ## Install
 
 You don't need to compile anything: ready-made binaries for macOS, Linux and

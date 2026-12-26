@@ -115,9 +115,12 @@ go-volvo vehicles                              # your cars
 go-volvo dump --vin YOUR_VIN                   # everything the API tells about one car
 go-volvo raw get /connected-vehicle/v2/vehicles
 go-volvo raw post /some/endpoint --data '{"key": "value"}'
-go-volvo refresh                               # refresh the access token
+go-volvo refresh                               # refresh the access token by hand
 go-volvo status                                # credentials, sessions and refresh history
 ```
+
+Access tokens last only 5 minutes, so `vehicles`, `dump` and `raw` refresh
+an expired one by themselves before calling the API.
 
 Every command says which credentials it uses. The config file
 (`~/.go-volvo.yaml`, or `--config`) holds two sets side by side: `legacy` for

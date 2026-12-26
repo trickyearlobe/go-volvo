@@ -31,7 +31,13 @@ whichever of the idle limit and the maximum ends first.
 | Default | 60 minutes | 12 hours | about 3600 |
 | Remember me | 90 days | 180 days | about 7776000 |
 
-Every refresh resets the idle limit, never the maximum. go-volvo prints the
+Every refresh resets the idle limit, never the maximum.
+
+Access tokens from the new server last 5 minutes. Before each API request,
+go-volvo refreshes the access token when it has expired or has less than a
+minute left (`ensureFreshToken` in `cmd/raw.go`), saves the new tokens, and
+records the refresh in the history. A 401 from the API prints a hint to
+refresh or sign in again. go-volvo prints the
 session type after each sign-in and refresh (`sessionVerdict` in
 `cmd/auth.go`).
 

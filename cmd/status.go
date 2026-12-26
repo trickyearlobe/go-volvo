@@ -102,6 +102,10 @@ func writeStatus(w io.Writer, name string, isDefault bool) {
 		}
 		fmt.Fprintf(w, "Refresh:     until %s (%s)\n", at.UTC().Format(time.RFC3339), state)
 	}
+	if e, ok := loadSignInEvidence(); ok {
+		fmt.Fprintf(w, "Region:      %s\n", e.region())
+		fmt.Fprintf(w, "Remember me: %s\n", e.rememberMe())
+	}
 	history := readHistory()
 	if len(history) > 0 {
 		fmt.Fprintf(w, "Session:     %s\n", sessionVerdict(lastLifetime(history)))
@@ -167,8 +171,17 @@ func writeMarkdownReport(w io.Writer, name string, isDefault bool) {
 	}
 	fmt.Fprintf(w, "- Client ID prefix: `%s`\n", maskClientId(clientId))
 	fmt.Fprintf(w, "- Server: %s\n", serverForProfile(name).Name)
-	fmt.Fprintln(w, "- Region chosen at sign-in: _(Americas / All other countries: please fill in)_")
-	fmt.Fprintln(w, "- Remember me ticked: _(yes / no / box not shown: please fill in)_")
+	if e, ok := loadSignInEvidence(); ok {
+		fmt.Fprintf(w, "- Region (seen by the go-volvo browser): %s\n", e.region())
+		fmt.Fprintf(w, "- Volvo ID session cleared before sign-in: %t\n", e.SessionCleared)
+		fmt.Fprintf(w, "- Remember me: %s\n", e.rememberMe())
+		if len(e.Hosts) > 0 {
+			fmt.Fprintf(w, "- Sign-in hosts: %s\n", strings.Join(e.Hosts, ", "))
+		}
+	} else {
+		fmt.Fprintln(w, "- Region chosen at sign-in: _(Americas / All other countries: please fill in, or sign in with `go-volvo login --browser`)_")
+		fmt.Fprintln(w, "- Remember me ticked: _(yes / no / box not shown: please fill in)_")
+	}
 	history := readHistory()
 	if len(history) == 0 {
 		fmt.Fprintln(w, "- No sign-in recorded yet.")

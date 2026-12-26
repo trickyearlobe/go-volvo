@@ -50,6 +50,7 @@ var profileKeys = []string{
 	"refreshtokenexpiresat",
 	"scope",
 	"signedinat",
+	"signinevidence",
 	"history",
 }
 

@@ -48,6 +48,8 @@ var (
 	loginScope       string
 	loginForcePrompt bool
 	loginPrivate     bool
+	loginBrowser     bool
+	loginKeepSession bool
 )
 
 var loginCmd = &cobra.Command{
@@ -78,6 +80,21 @@ var loginCmd = &cobra.Command{
 				fmt.Println("Warning: the legacy Volvo ID server does not support offline_access; requesting it anyway")
 			}
 			scope += " " + offlineAccessScope
+		}
+
+		if loginBrowser {
+			codeVerifier, err := generateCodeVerifier()
+			if err != nil {
+				return fmt.Errorf("failed to generate PKCE code verifier: %w", err)
+			}
+			authUrl := buildAuthUrl(server, clientId, callbackUrl, generateCodeChallenge(codeVerifier), scope, loginForcePrompt)
+			fmt.Printf("Auth server: %s\n", server.Name)
+			fmt.Printf("Requested scope: %s\n", scope)
+			code, evidence, err := browserSignIn(authUrl, callbackUrl, loginKeepSession)
+			if err != nil {
+				return err
+			}
+			return finishLogin(server, code, clientId, clientSecret, callbackUrl, codeVerifier, &evidence)
 		}
 
 		// Parse callback URL to get port and path
@@ -186,12 +203,13 @@ var loginCmd = &cobra.Command{
 		}
 
 		httpServer.Shutdown(context.Background())
-		return finishLogin(server, authCode, clientId, clientSecret, callbackUrl, codeVerifier)
+		return finishLogin(server, authCode, clientId, clientSecret, callbackUrl, codeVerifier, nil)
 	},
 }
 
-// finishLogin exchanges the code for tokens and records the sign-in.
-func finishLogin(server volvoIdServer, code string, clientId string, clientSecret string, callbackUrl string, codeVerifier string) error {
+// finishLogin exchanges the code for tokens and records the sign-in. evidence
+// is what the go-volvo browser saw, or nil for another browser.
+func finishLogin(server volvoIdServer, code string, clientId string, clientSecret string, callbackUrl string, codeVerifier string, evidence *signInEvidence) error {
 	fmt.Println("Exchanging authorization code for tokens...")
 	tokens, err := exchangeCodeForToken(server, code, clientId, clientSecret, callbackUrl, codeVerifier)
 	if err != nil {
@@ -202,12 +220,20 @@ func finishLogin(server volvoIdServer, code string, clientId string, clientSecre
 	now := time.Now()
 	viper.Set("signedInAt", now.UTC().Format(time.RFC3339))
 	addHistory(historyEntry{At: now, Event: "sign-in", RefreshExpiresIn: tokens.RefreshExpiresIn})
+	if evidence != nil {
+		evidence.save()
+	} else {
+		viper.Set("signinevidence", map[string]interface{}{})
+	}
 
 	if err := saveConfig(); err != nil {
 		return fmt.Errorf("failed to save tokens: %w", err)
 	}
 
 	fmt.Printf("Login successful! Tokens saved to the %s profile.\n", activeProfile)
+	if evidence != nil {
+		printSignInEvidence(*evidence)
+	}
 	printTokenSummary(tokens)
 	return nil
 }
@@ -405,6 +431,9 @@ func getTlsConfig() (*tls.Config, error) {
 func init() {
 	loginCmd.Flags().BoolVar(&loginOffline, "offline", false, "Also request the offline_access scope (a refresh token not tied to the login session)")
 	loginCmd.Flags().StringVar(&loginScope, "scope", "", "Override the requested scopes (space separated)")
+	loginCmd.Flags().BoolVar(&loginBrowser, "browser", false, "Sign in through go-volvo's own browser window: clears the Volvo ID session first, catches the callback without a local web server, and records the region and the Remember me box")
+	loginCmd.Flags().BoolVar(&loginKeepSession, "keep-session", false, "With --browser, keep an existing Volvo ID session, to reproduce a sign-in that skips the form")
+	addBrowserFlags(loginCmd.Flags())
 	loginCmd.Flags().BoolVar(&loginPrivate, "private", false, "Open the sign-in page in a new private browser window (Chrome, Edge or Firefox), so the Remember me box is shown")
 	loginCmd.Flags().BoolVar(&loginForcePrompt, "prompt-login", false, "Always ask for credentials. With an existing Volvo ID browser session this shows a re-login form without the Remember me box; sign out or use a private window to get it")
 	rootCmd.AddCommand(loginCmd)

@@ -1,138 +1,134 @@
 # go-volvo
 
-A command-line utility to interact with the Volvo Connected Vehicle API.
+[![CI](https://github.com/trickyearlobe/go-volvo/actions/workflows/ci.yml/badge.svg)](https://github.com/trickyearlobe/go-volvo/actions/workflows/ci.yml)
+[![CodeQL](https://github.com/trickyearlobe/go-volvo/actions/workflows/codeql.yml/badge.svg)](https://github.com/trickyearlobe/go-volvo/actions/workflows/codeql.yml)
 
-## Prerequisites
+A command-line tool for the [Volvo Cars APIs](https://developer.volvocars.com):
+sign in with your Volvo ID, read your car's data, and send raw API requests.
 
-You need credentials from the [Volvo Developer Portal](https://developer.volvocars.com):
+It also measures how Volvo ID sign-ins behave: which scopes an application may
+have, whether "Remember me" works, and how long a session really lasts. That
+helps with problems like [home-assistant/core#199268](https://github.com/home-assistant/core/issues/199268),
+where Volvo sessions end after 12 hours.
 
-1. **VCC API Key** - Your application's API key
-2. **OAuth Client ID & Secret** - For OAuth login flow (recommended)
-3. **Access Token** - Or a test token for quick testing
+## Install
 
-## Installation
+You don't need to compile anything: ready-made binaries for macOS, Linux and
+Windows (Intel and ARM) are on the
+**[releases page](https://github.com/trickyearlobe/go-volvo/releases/latest)**.
+Download the archive for your system, unpack it, and put `go-volvo` on your
+`PATH`. Each release has a `SHA256SUMS` file and build provenance
+attestations ([how to check them](TECH-DETAILS.md#continuous-integration-and-releases)).
+Builds of every change on `main` are also attached to its
+[CI run](https://github.com/trickyearlobe/go-volvo/actions/workflows/ci.yml)
+(sign in to GitHub to download them).
+
+On macOS, a downloaded binary is quarantined; allow it with:
+
+```bash
+xattr -d com.apple.quarantine go-volvo
+```
+
+### Build from source
+
+With [Go](https://go.dev/dl/) 1.25 or newer:
 
 ```bash
 go install github.com/trickyearlobe/go-volvo@latest
 ```
 
-Or build from source:
+or from a clone:
 
 ```bash
 git clone https://github.com/trickyearlobe/go-volvo.git
 cd go-volvo
-go build .
+go build .        # makes ./go-volvo
+go test ./...     # optional; the browser tests need Chrome
 ```
 
-## Configuration of VOLVO application API
+`login --browser` needs Google Chrome (or Edge or Brave, see
+[TECH-DETAILS.md](TECH-DETAILS.md#go-volvos-browser-window)).
 
-1. Sign up for a [Volvo Developer Account](https://developer.volvocars.com) using your normal Volvo credentials
-2. Navigate to the [Volvo API Applications page](https://developer.volvocars.com/account/#your-api-applications) and create a new API application
-3. Make a note of the VCC API Keys as we will need to add one of them to the `go-volvo` CLI to make API calls
-4. If you don't want to publish your app to use OAuth, you can obtain 30min test tokens from the [Test Access Tokens](https://developer.volvocars.com/apis/docs/test-access-tokens) page.
-5. If you wish to go ahead with OAuth you will need to publish your app. Please ensure that:-
-   1.  Your callback URI points to a valid HTTPS URL (HTTP will not be accepted). The `go-volvo` default is `https://localhost:8089/callback` but if you can issue valid TLS certs then you may wish to use a proper DNS entry
-   2.  You selected all the scopes in the `Connected Vehicle` API as `go-volvo` will request access to all of them.
-   3.  The terms an conditions URL points to some reachable web page (ideally with some actual T&C's on it for legal reasons).
-6. Once your app is published, make a note of the ClientID and ClientSecret as we will need to add them to the `go-volvo` CLI  
+> [!WARNING]
+> `login --browser` controls a Chrome window through Chrome's automation
+> interface. Volvo may detect this "automated activity" and refuse the sign-in,
+> or flag your Volvo ID. Its developer portal already blocks automated
+> browsers. Use it at your own risk; `login --private` signs in through your
+> usual browser instead.
 
-## Configuration of go-volvo CLI
+## Set up
 
-### Option 1: OAuth Login (Recommended)
+1. Sign in to the [Volvo developer portal](https://developer.volvocars.com/account/)
+   with your Volvo ID (`go-volvo portal` opens it) and create an application.
+   Note its VCC API key.
+2. To use your own car, publish the application in the portal, with the
+   callback URL `https://localhost:8089/callback`. Note the client ID and
+   client secret. (Without publishing, you can use a 30-minute test token from
+   `go-volvo portal test-tokens`.)
+3. Save the credentials and sign in:
 
-Store your OAuth credentials:
+   ```bash
+   go-volvo credentials --client-id YOUR_CLIENT_ID --client-secret YOUR_SECRET --vcc-api-key YOUR_KEY
+   go-volvo login --browser
+   ```
 
-```bash
-go-volvo credentials --vcc-api-key YOUR_API_KEY --client-id YOUR_CLIENT_ID --client-secret YOUR_CLIENT_SECRET
-```
+   Tick **Remember me** when you sign in, or the session ends after 12 hours.
+   The first login works out which scopes your application may have and
+   requests all of them.
 
-Then authenticate via browser:
-
-```bash
-go-volvo login
-```
-
-This opens your browser to sign in with your Volvo ID. After authentication, tokens are automatically saved.
-
-To refresh an expired token:
-
-```bash
-go-volvo refresh
-```
-
-### Option 2: Test Token (Quick Testing without getting your app API published by Volvo)
-
-For quick testing with a developer portal test token:
+## Use
 
 ```bash
-go-volvo credentials --vcc-api-key YOUR_API_KEY --token YOUR_TEST_TOKEN
-```
-
-### Custom Config File
-
-You can specify a custom config file location:
-
-```bash
-go-volvo --config /path/to/config.yaml credentials --vcc-api-key YOUR_API_KEY
-```
-
-## Commands
-
-### List Vehicles
-
-List all vehicles VIN's associated with your account:
-
-```bash
-go-volvo vehicles
-```
-
-### Dump Vehicle Data
-
-Dump comprehensive data for a specific vehicle using it's VIN number:
-
-```bash
-go-volvo dump --vin YOUR_VIN
-```
-
-This fetches data from multiple endpoints as per the scopes which were authorised including:
-- commands, command-accessibility
-- engine, engine-status
-- diagnostics, brakes, tyres
-- windows, doors
-- fuel, odometer
-- statistics, warnings
-
-### Raw API Requests
-
-Make raw HTTP requests to any Volvo API endpoint:
-
-```bash
-# GET request
+go-volvo vehicles                              # your cars
+go-volvo dump --vin YOUR_VIN                   # everything the API tells about one car
 go-volvo raw get /connected-vehicle/v2/vehicles
-
-# POST request with data
 go-volvo raw post /some/endpoint --data '{"key": "value"}'
-
-# Other HTTP methods
-go-volvo raw put /endpoint --data '{"update": true}'
-go-volvo raw patch /endpoint --data '{"field": "value"}'
-go-volvo raw delete /endpoint
-go-volvo raw head /endpoint
-go-volvo raw options /endpoint
+go-volvo refresh                               # refresh the access token
+go-volvo status                                # credentials, sessions and refresh history
 ```
 
-## Global Flags
+Every command says which credentials it uses. The config file
+(`~/.go-volvo.yaml`, or `--config`) holds two sets side by side: `legacy` for
+applications made before Volvo's 2026 sign-in migration (client IDs starting
+`dc-`) and `new` for later ones (`vid-dc-`). `go-volvo use legacy|new` picks
+the default; `-p legacy|new` picks it for one command.
 
-| Flag | Description |
-|------|-------------|
-| `--config` | Config file (default: `~/.go-volvo.yaml`) |
-| `-h, --help` | Help for any command |
+| Command | What it does |
+|---|---|
+| `credentials` | Save a client ID, secret, VCC API key or test token |
+| `login` | Sign in with your Volvo ID (`--browser`, `--private`, `--scope`) |
+| `refresh` | Get a new access token with the refresh token |
+| `vehicles`, `dump`, `raw` | Call the Volvo APIs |
+| `status` | Both sets of credentials, the session type and every refresh |
+| `use`, `import` | Choose the default credentials; copy them from another config file |
+| `scopes` | Show or change the scopes that `login` requests |
+| `check-scopes` | Ask Volvo ID which scopes your application may request, without signing in |
+| `watch` | Refresh on a schedule and record when the session ends |
+| `jwt` | Decode the access or refresh token |
+| `portal` | Open the developer portal in your browser |
 
-## Disclaimer
+`go-volvo <command> --help` has the details.
 
-This software is provided as-is with no warranty. See [CONDITIONS.md](CONDITIONS.md) for full terms.
+### Testing Volvo ID sessions
 
-## License
+To check whether "Remember me" works for your account, and especially from
+the Americas, where sessions have been seen to end after 12 hours anyway:
 
-Apache License 2.0 - See [LICENSE](LICENSE) for details.
+```bash
+go-volvo login --browser      # tick Remember me; it records the region and the box
+go-volvo watch                # refresh every 20 minutes until the session ends
+go-volvo status --markdown    # a report without tokens or secrets, for an issue
+```
 
+## Contributing
+
+Issues are welcome: bugs, Volvo API changes, and session test results. Pull
+requests are not accepted. See [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## More
+
+- [TECH-DETAILS.md](TECH-DETAILS.md): how it works, the config file, the
+  sign-in details, building and releasing.
+- [CONDITIONS.md](CONDITIONS.md): use at your own risk. go-volvo can lock,
+  unlock and start cars. It is not affiliated with Volvo Cars.
+- License: [Apache 2.0](LICENSE).

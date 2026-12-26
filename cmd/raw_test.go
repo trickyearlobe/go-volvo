@@ -19,7 +19,9 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/spf13/viper"
 )
@@ -172,5 +174,58 @@ func TestJoinUrl(t *testing.T) {
 		if result != tt.expected {
 			t.Errorf("joinUrl(%q, %q) = %q, expected %q", tt.base, tt.path, result, tt.expected)
 		}
+	}
+}
+
+func TestMakeVolvoRequestRefreshesExpiredToken(t *testing.T) {
+	tokenServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := r.ParseForm(); err != nil || r.PostForm.Get("refresh_token") != "old-refresh" {
+			t.Errorf("unexpected refresh request: %v %v", err, r.PostForm)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{"access_token":"new-token","refresh_token":"new-refresh","expires_in":300,"refresh_expires_in":7776000}`))
+	}))
+	defer tokenServer.Close()
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer new-token" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		w.Write([]byte(`{"status": "ok"}`))
+	}))
+	defer api.Close()
+
+	saved := newVolvoIdServer
+	newVolvoIdServer = volvoIdServer{Name: "fake", TokenUrl: tokenServer.URL}
+	defer func() { newVolvoIdServer = saved }()
+
+	viper.Reset()
+	viper.SetConfigFile(filepath.Join(t.TempDir(), "config.yaml"))
+	activeProfile = profileNew
+	viper.Set("vccApiKey", "test-api-key")
+	viper.Set("clientId", "vid-dc-test")
+	viper.Set("token", "old-token")
+	viper.Set("refreshToken", "old-refresh")
+	viper.Set("tokenExpiresAt", time.Now().Add(-time.Minute).Unix())
+
+	body, statusCode, err := makeVolvoRequest(api.URL, "GET", "")
+	if err != nil || statusCode != http.StatusOK {
+		t.Fatalf("status %d, err %v, body %s", statusCode, err, body)
+	}
+	if viper.GetString("refreshToken") != "new-refresh" {
+		t.Errorf("refresh token not saved: %q", viper.GetString("refreshToken"))
+	}
+}
+
+func TestEnsureFreshTokenLeavesValidToken(t *testing.T) {
+	viper.Reset()
+	viper.Set("token", "still-good")
+	viper.Set("refreshToken", "r")
+	viper.Set("tokenExpiresAt", time.Now().Add(4*time.Minute).Unix())
+	if err := ensureFreshToken(); err != nil {
+		t.Fatal(err)
+	}
+	if viper.GetString("token") != "still-good" {
+		t.Error("token changed")
 	}
 }

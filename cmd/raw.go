@@ -19,7 +19,9 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
@@ -71,6 +73,9 @@ func makeVolvoRequest(url string, method string, data string) ([]byte, int, erro
 		return nil, 0, fmt.Errorf("vccApiKey not set. Run 'go-volvo credentials --vcc-api-key' first")
 	}
 	announceProfile()
+	if err := ensureFreshToken(); err != nil {
+		return nil, 0, err
+	}
 	token := viper.GetString("token")
 	if token == "" {
 		return nil, 0, fmt.Errorf("token not set. Run 'go-volvo credentials --token' first")
@@ -103,7 +108,31 @@ func makeVolvoRequest(url string, method string, data string) ([]byte, int, erro
 		return nil, 0, fmt.Errorf("failed to read response: %w", err)
 	}
 
+	if resp.StatusCode == http.StatusUnauthorized {
+		fmt.Fprintln(os.Stderr, "Volvo refused the access token (401). If 'go-volvo refresh' fails too, sign in again with 'go-volvo login'.")
+	}
 	return body, resp.StatusCode, nil
+}
+
+// tokenRefreshMargin refreshes a token this close to expiry, so it does not
+// expire during the request. Access tokens from the new server last 5 minutes.
+const tokenRefreshMargin = time.Minute
+
+// ensureFreshToken refreshes the access token when it has expired or is
+// about to, if there is a refresh token to do it with.
+func ensureFreshToken() error {
+	exp := viper.GetInt64("tokenExpiresAt")
+	if exp == 0 || viper.GetString("refreshToken") == "" {
+		return nil
+	}
+	if time.Until(time.Unix(exp, 0)) > tokenRefreshMargin {
+		return nil
+	}
+	fmt.Fprintln(os.Stderr, "Access token expired or about to; refreshing it.")
+	if _, err := refreshOnce(); err != nil {
+		return fmt.Errorf("%w. Sign in again with 'go-volvo login'", err)
+	}
+	return nil
 }
 
 func init() {

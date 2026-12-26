@@ -16,16 +16,22 @@ limitations under the License.
 package cmd
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
+	"sort"
 	"strings"
+	"sync"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 )
 
-var checkScopesEach bool
+var (
+	checkScopesEach bool
+	checkScopesAll  bool
+)
 
 var checkScopesCmd = &cobra.Command{
 	Use:   "check-scopes [scope...]",
@@ -35,7 +41,11 @@ rejects the scopes (invalid_scope) or shows its sign-in page. Nobody signs in
 and no tokens change.
 
 Without arguments it checks go-volvo's scopes, the scopes Home Assistant
-requests, and offline_access. With arguments it checks those scopes.`,
+requests, and offline_access. With arguments it checks those scopes.
+
+With --all it asks Volvo ID for every scope it knows (its discovery
+document) and checks each one, to show which scopes your application could
+add.`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		clientId := viper.GetString("clientId")
 		if clientId == "" {
@@ -48,13 +58,17 @@ requests, and offline_access. With arguments it checks those scopes.`,
 			callbackUrl = defaultCallbackUrl
 		}
 
+		if checkScopesAll {
+			return checkAllScopes(server, clientId, callbackUrl)
+		}
+
 		type check struct{ label, scope string }
 		var checks []check
 		if len(args) > 0 {
 			checks = append(checks, check{"given scopes", "openid " + strings.Join(args, " ")})
 		} else {
 			checks = []check{
-				{"go-volvo scopes", connectedVehicleScopes},
+				{"your login scopes", requestedScopes()},
 				{"Home Assistant scopes", homeAssistantScopes},
 				{"openid offline_access", "openid " + offlineAccessScope},
 			}
@@ -122,7 +136,122 @@ func interpretProbe(status int, location string, redirectUri string) string {
 	return fmt.Sprintf("unclear (HTTP %d)", status)
 }
 
+// checkAllScopes checks every scope in the server's discovery document on its
+// own, and lists the accepted ones with where they are used already.
+func checkAllScopes(server volvoIdServer, clientId string, callbackUrl string) error {
+	scopes, results, err := probeAllScopes(server, clientId, callbackUrl)
+	if err != nil {
+		return err
+	}
+
+	granted := viper.GetString("scope")
+	var accepted, refused, unclear []string
+	var addable []string
+	for i, scope := range scopes {
+		switch {
+		case strings.HasPrefix(results[i], "accepted"):
+			var notes []string
+			if containsScope(granted, scope) {
+				notes = append(notes, "in your token")
+			} else if scope != "openid" {
+				addable = append(addable, scope)
+			}
+			if containsScope(requestedScopes(), scope) {
+				notes = append(notes, "your login scopes")
+			}
+			if containsScope(homeAssistantScopes, scope) {
+				notes = append(notes, "Home Assistant")
+			}
+			line := "  " + scope
+			if len(notes) > 0 {
+				line = fmt.Sprintf("  %-45s %s", scope, strings.Join(notes, ", "))
+			}
+			accepted = append(accepted, line)
+		case strings.HasPrefix(results[i], "REFUSED"):
+			refused = append(refused, scope)
+		default:
+			unclear = append(unclear, scope+" ("+results[i]+")")
+		}
+	}
+
+	fmt.Printf("Accepted for your application (%d):\n%s\n\n", len(accepted), strings.Join(accepted, "\n"))
+	fmt.Printf("Refused (%d): %s\n", len(refused), strings.Join(refused, " "))
+	if len(unclear) > 0 {
+		fmt.Printf("\nUnclear (%d): %s\n", len(unclear), strings.Join(unclear, ", "))
+	}
+	if len(addable) > 0 {
+		fmt.Printf("\nAccepted but not in your current token (%d): %s\n", len(addable), strings.Join(addable, " "))
+		fmt.Println("To request them from now on: go-volvo scopes add <scope...>, or go-volvo scopes discover")
+	}
+	return nil
+}
+
+// probeAllScopes checks every scope in the server's discovery document on its
+// own, and returns the scopes with the result for each.
+func probeAllScopes(server volvoIdServer, clientId string, callbackUrl string) ([]string, []string, error) {
+	scopes, err := discoverScopes(server)
+	if err != nil {
+		return nil, nil, err
+	}
+	fmt.Printf("Checking the %d scopes that %s lists. This sends one request for each.\n\n", len(scopes), server.Name)
+
+	results := make([]string, len(scopes))
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, 4)
+	for i, scope := range scopes {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			result, err := probeScope(server, clientId, callbackUrl, "openid "+scope)
+			if err != nil {
+				result = "error: " + err.Error()
+			}
+			results[i] = result
+		}()
+	}
+	wg.Wait()
+	return scopes, results, nil
+}
+
+func discoverScopes(server volvoIdServer) ([]string, error) {
+	resp, err := http.Get(server.DiscoveryUrl)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("discovery document: HTTP %d", resp.StatusCode)
+	}
+	var doc struct {
+		ScopesSupported []string `json:"scopes_supported"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&doc); err != nil {
+		return nil, fmt.Errorf("discovery document: %w", err)
+	}
+	if len(doc.ScopesSupported) == 0 {
+		return nil, fmt.Errorf("%s lists no scopes", server.Name)
+	}
+	sort.Strings(doc.ScopesSupported)
+	return doc.ScopesSupported, nil
+}
+
+// mergeScopes joins scope lists, keeping the order and dropping repeats.
+func mergeScopes(base string, extra []string) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, s := range append(append([]string{"openid"}, strings.Fields(base)...), extra...) {
+		if !seen[s] {
+			seen[s] = true
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
 func init() {
+	checkScopesCmd.Flags().BoolVar(&checkScopesAll, "all", false, "Check every scope the Volvo ID server lists, to see which ones your application could add")
 	checkScopesCmd.Flags().BoolVar(&checkScopesEach, "each", false, "Also check every scope on its own")
 	rootCmd.AddCommand(checkScopesCmd)
 }

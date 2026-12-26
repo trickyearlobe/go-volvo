@@ -142,3 +142,24 @@ func TestRefreshTokenInfo(t *testing.T) {
 		t.Error("expected nil for a non-JWT token")
 	}
 }
+
+func TestMergeScopes(t *testing.T) {
+	got := strings.Join(mergeScopes("openid conve:lock", []string{"location:read", "conve:lock"}), " ")
+	if got != "openid conve:lock location:read" {
+		t.Errorf("mergeScopes = %q", got)
+	}
+}
+
+func TestDiscoverScopes(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"scopes_supported":["openid","conve:lock","acr"]}`))
+	}))
+	defer ts.Close()
+	scopes, err := discoverScopes(volvoIdServer{Name: "test", DiscoveryUrl: ts.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(scopes, " ") != "acr conve:lock openid" {
+		t.Errorf("scopes = %v", scopes)
+	}
+}

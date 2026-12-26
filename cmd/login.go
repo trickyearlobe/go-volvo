@@ -73,7 +73,7 @@ var loginCmd = &cobra.Command{
 		server := serverForProfile(activeProfile)
 		scope := loginScope
 		if scope == "" {
-			scope = connectedVehicleScopes
+			scope = loginScopes(server, clientId, callbackUrl)
 		}
 		if loginOffline && !containsScope(scope, offlineAccessScope) {
 			if server.Legacy {
@@ -430,7 +430,7 @@ func getTlsConfig() (*tls.Config, error) {
 
 func init() {
 	loginCmd.Flags().BoolVar(&loginOffline, "offline", false, "Also request the offline_access scope (a refresh token not tied to the login session)")
-	loginCmd.Flags().StringVar(&loginScope, "scope", "", "Override the requested scopes (space separated)")
+	loginCmd.Flags().StringVar(&loginScope, "scope", "", "Request these scopes this time instead of the saved ones (space separated; see 'go-volvo scopes')")
 	loginCmd.Flags().BoolVar(&loginBrowser, "browser", false, "Sign in through go-volvo's own browser window: clears the Volvo ID session first, catches the callback without a local web server, and records the region and the Remember me box")
 	loginCmd.Flags().BoolVar(&loginKeepSession, "keep-session", false, "With --browser, keep an existing Volvo ID session, to reproduce a sign-in that skips the form")
 	addBrowserFlags(loginCmd.Flags())

@@ -27,7 +27,8 @@ import (
 
 const (
 	legacyClientIdPrefix = "dc-"
-	// The scopes Home Assistant's Volvo integration requests (volvocarsapi 0.7.0).
+	// The scopes Home Assistant's Volvo integration requests (volvocarsapi
+	// 0.7.0), a preset for 'go-volvo scopes preset home-assistant'.
 	homeAssistantScopes    = "openid conve:battery_charge_level conve:brake_status conve:climatization_start_stop conve:command_accessibility conve:commands conve:connectivity_status conve:diagnostics_engine_status conve:diagnostics_workshop conve:doors_status conve:engine_status conve:environment conve:fuel_status conve:lock_status conve:navigation conve:odometer_status conve:trip_statistics conve:tyre_status conve:vehicle_relation conve:warnings conve:windows_status energy:capability:read energy:state:read conve:lock conve:unlock conve:engine_start_stop conve:honk_flash location:read"
 	offlineAccessScope     = "offline_access"
 	connectedVehicleScopes = "openid conve:fuel_status conve:brake_status conve:doors_status conve:trip_statistics conve:environment conve:odometer_status conve:honk_flash conve:command_accessibility conve:engine_status conve:commands conve:vehicle_relation conve:windows_status conve:navigation conve:tyre_status conve:connectivity_status conve:battery_charge_level conve:climatization_start_stop conve:engine_start_stop conve:lock conve:diagnostics_workshop conve:unlock conve:lock_status conve:diagnostics_engine_status conve:warnings"
@@ -35,9 +36,10 @@ const (
 
 // volvoIdServer describes one of the Volvo ID OAuth 2.0 servers.
 type volvoIdServer struct {
-	Name     string
-	AuthUrl  string
-	TokenUrl string
+	Name         string
+	AuthUrl      string
+	TokenUrl     string
+	DiscoveryUrl string
 	// Legacy servers take the client credentials in the request body
 	// (client_secret_post), the new Keycloak server in a Basic auth header.
 	Legacy bool
@@ -45,16 +47,18 @@ type volvoIdServer struct {
 
 var (
 	newVolvoIdServer = volvoIdServer{
-		Name:     "Volvo ID (auth.volvocars.com)",
-		AuthUrl:  "https://auth.volvocars.com/realms/volvocars/protocol/openid-connect/auth",
-		TokenUrl: "https://auth.volvocars.com/realms/volvocars/protocol/openid-connect/token",
+		Name:         "Volvo ID (auth.volvocars.com)",
+		AuthUrl:      "https://auth.volvocars.com/realms/volvocars/protocol/openid-connect/auth",
+		TokenUrl:     "https://auth.volvocars.com/realms/volvocars/protocol/openid-connect/token",
+		DiscoveryUrl: "https://auth.volvocars.com/realms/volvocars/.well-known/openid-configuration",
 	}
 	// Removed by Volvo after 31 January 2027.
 	legacyVolvoIdServer = volvoIdServer{
-		Name:     "legacy Volvo ID (volvoid.eu.volvocars.com)",
-		AuthUrl:  "https://volvoid.eu.volvocars.com/as/authorization.oauth2",
-		TokenUrl: "https://volvoid.eu.volvocars.com/as/token.oauth2",
-		Legacy:   true,
+		Name:         "legacy Volvo ID (volvoid.eu.volvocars.com)",
+		AuthUrl:      "https://volvoid.eu.volvocars.com/as/authorization.oauth2",
+		TokenUrl:     "https://volvoid.eu.volvocars.com/as/token.oauth2",
+		Legacy:       true,
+		DiscoveryUrl: "https://volvoid.eu.volvocars.com/.well-known/openid-configuration",
 	}
 )
 

@@ -16,6 +16,8 @@ limitations under the License.
 package cmd
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -154,5 +156,98 @@ func TestHistoryResetsOnSignIn(t *testing.T) {
 	writeHistoryTable(&b, history, "")
 	if !strings.Contains(b.String(), "| 36h0m0s | refresh | 7776000 (2160h0m0s) |") {
 		t.Errorf("history table:\n%s", b.String())
+	}
+}
+
+func TestRequestedScopesPerProfile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	os.WriteFile(path, []byte(""), 0o600)
+
+	loadTestConfig(t, path, profileNew)
+	if requestedScopes() != connectedVehicleScopes {
+		t.Fatalf("default scopes = %q", requestedScopes())
+	}
+	viper.Set("requestscopes", normalizeScopes([]string{"conve:lock", "openid", "conve:lock", "location:read"}))
+	if err := saveConfig(); err != nil {
+		t.Fatal(err)
+	}
+
+	loadTestConfig(t, path, profileNew)
+	if got := requestedScopes(); got != "openid conve:lock location:read" {
+		t.Errorf("new profile scopes = %q", got)
+	}
+	loadTestConfig(t, path, profileLegacy)
+	if requestedScopes() != connectedVehicleScopes {
+		t.Errorf("legacy profile scopes = %q, want the default", requestedScopes())
+	}
+}
+
+func TestAcceptedScopes(t *testing.T) {
+	scopes := []string{"acr", "basic", "conve:lock", "email", "location:read", "openid"}
+	results := []string{"accepted (sign-in page shown)", "accepted (sign-in page shown)", "accepted (sign-in page shown)", "REFUSED (invalid_scope)", "accepted (redirected to the sign-in page)", "accepted (sign-in page shown)"}
+	if got := strings.Join(acceptedScopes(scopes, results), " "); got != "openid conve:lock location:read" {
+		t.Errorf("acceptedScopes = %q", got)
+	}
+}
+
+func TestSplitScopeArgs(t *testing.T) {
+	if got := strings.Join(splitScopeArgs([]string{"a b", "c"}), " "); got != "a b c" {
+		t.Errorf("splitScopeArgs = %q", got)
+	}
+}
+
+// fakeVolvoId lists scopes in its discovery document and refuses the scopes
+// in refused, as Volvo ID does, with a redirect carrying invalid_scope.
+func fakeVolvoId(t *testing.T, refused ...string) volvoIdServer {
+	t.Helper()
+	mux := http.NewServeMux()
+	mux.HandleFunc("/discovery", func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"scopes_supported":["openid","acr","basic","conve:lock","email","location:read"]}`))
+	})
+	mux.HandleFunc("/auth", func(w http.ResponseWriter, r *http.Request) {
+		for _, s := range strings.Fields(r.URL.Query().Get("scope")) {
+			for _, bad := range refused {
+				if s == bad {
+					http.Redirect(w, r, r.URL.Query().Get("redirect_uri")+"?error=invalid_scope", http.StatusFound)
+					return
+				}
+			}
+		}
+		w.Write([]byte("sign-in page"))
+	})
+	ts := httptest.NewServer(mux)
+	t.Cleanup(ts.Close)
+	return volvoIdServer{Name: "fake", AuthUrl: ts.URL + "/auth", DiscoveryUrl: ts.URL + "/discovery"}
+}
+
+func TestLoginScopesDiscoversAndSaves(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	os.WriteFile(path, []byte(""), 0o600)
+	loadTestConfig(t, path, profileNew)
+
+	server := fakeVolvoId(t, "email")
+	got := loginScopes(server, "vid-dc-test", "https://localhost:8089/callback")
+	if got != "openid conve:lock location:read" {
+		t.Errorf("loginScopes = %q", got)
+	}
+	if savedScopes() != got {
+		t.Errorf("saved scopes = %q", savedScopes())
+	}
+	// Saved scopes are used without checking again.
+	if again := loginScopes(volvoIdServer{}, "vid-dc-test", "https://localhost:8089/callback"); again != got {
+		t.Errorf("second loginScopes = %q", again)
+	}
+}
+
+func TestLoginScopesFallsBackWithoutDiscovery(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	os.WriteFile(path, []byte(""), 0o600)
+	loadTestConfig(t, path, profileLegacy)
+
+	if got := loginScopes(volvoIdServer{Name: "none", DiscoveryUrl: "http://127.0.0.1:1/none"}, "dc-test", "https://localhost:8089/callback"); got != connectedVehicleScopes {
+		t.Errorf("loginScopes = %q", got)
+	}
+	if savedScopes() != "" {
+		t.Errorf("fallback should not be saved, got %q", savedScopes())
 	}
 }

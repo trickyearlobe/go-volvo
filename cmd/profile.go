@@ -49,6 +49,8 @@ var profileKeys = []string{
 	"tokenexpiresat",
 	"refreshtokenexpiresat",
 	"scope",
+	"requestscopes",
+	"requestscopessource",
 	"signedinat",
 	"signinevidence",
 	"history",

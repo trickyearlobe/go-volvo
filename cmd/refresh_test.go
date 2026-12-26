@@ -54,7 +54,7 @@ func TestRefreshAccessToken(t *testing.T) {
 	}))
 	defer server.Close()
 
-	tokens, err := refreshAccessToken(server.URL, "test-refresh-token", "test-client-id", "test-client-secret")
+	tokens, err := refreshAccessToken(volvoIdServer{TokenUrl: server.URL, Legacy: true}, "test-refresh-token", "test-client-id", "test-client-secret")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}

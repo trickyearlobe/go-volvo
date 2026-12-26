@@ -27,12 +27,16 @@ import (
 
 var jwtCmd = &cobra.Command{
 	Use:   "jwt",
-	Short: "Decode the Volvo API JWT access token",
-	Long:  `Decode and display the header and payload of the stored Volvo API JWT access token.`,
+	Short: "Decode the Volvo API JWT access or refresh token",
+	Long:  `Decode and display the header and payload of the stored Volvo API JWT access token, or with --refresh the refresh token.`,
 	RunE: func(cmd *cobra.Command, args []string) error {
+		announceProfile()
 		token := viper.GetString("token")
+		if jwtRefresh {
+			token = viper.GetString("refreshToken")
+		}
 		if token == "" {
-			return fmt.Errorf("no access token found. Run 'go-volvo login' or configure a test token first")
+			return fmt.Errorf("no token found. Run 'go-volvo login' or configure a test token first")
 		}
 
 		headerBytes, payloadBytes, err := decodeJwtToken(token)
@@ -105,6 +109,9 @@ func splitToken(token string) []string {
 	return parts
 }
 
+var jwtRefresh bool
+
 func init() {
+	jwtCmd.Flags().BoolVar(&jwtRefresh, "refresh", false, "Decode the refresh token instead of the access token")
 	rootCmd.AddCommand(jwtCmd)
 }

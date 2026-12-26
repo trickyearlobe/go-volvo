@@ -25,10 +25,8 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/base64"
-	"encoding/json"
 	"encoding/pem"
 	"fmt"
-	"io"
 	"math/big"
 	"net/http"
 	"net/url"
@@ -42,19 +40,15 @@ import (
 )
 
 const (
-	volvoAuthUrl       = "https://volvoid.eu.volvocars.com/as/authorization.oauth2"
-	volvoTokenUrl      = "https://volvoid.eu.volvocars.com/as/token.oauth2"
 	defaultCallbackUrl = "https://localhost:8089/callback" // Note: Callback URL must be HTTPS for Volvo to accept it. localhost should not be accepted
-	oauthScopes        = "conve:fuel_status conve:brake_status conve:doors_status conve:trip_statistics conve:environment conve:odometer_status conve:honk_flash conve:command_accessibility conve:engine_status conve:commands conve:vehicle_relation conve:windows_status conve:navigation conve:tyre_status conve:connectivity_status conve:battery_charge_level conve:climatization_start_stop conve:engine_start_stop conve:lock openid conve:diagnostics_workshop conve:unlock conve:lock_status conve:diagnostics_engine_status conve:warnings"
 )
 
-// TokenResponse represents the OAuth token response
-type TokenResponse struct {
-	AccessToken  string `json:"access_token"`
-	RefreshToken string `json:"refresh_token"`
-	ExpiresIn    int    `json:"expires_in"`
-	TokenType    string `json:"token_type"`
-}
+var (
+	loginOffline     bool
+	loginScope       string
+	loginForcePrompt bool
+	loginPrivate     bool
+)
 
 var loginCmd = &cobra.Command{
 	Use:   "login",
@@ -71,6 +65,19 @@ var loginCmd = &cobra.Command{
 
 		if clientId == "" || clientSecret == "" {
 			return fmt.Errorf("clientId and clientSecret not set. Run 'go-volvo credentials --client-id YOUR_ID --client-secret YOUR_SECRET' first")
+		}
+
+		announceProfile()
+		server := serverForProfile(activeProfile)
+		scope := loginScope
+		if scope == "" {
+			scope = connectedVehicleScopes
+		}
+		if loginOffline && !containsScope(scope, offlineAccessScope) {
+			if server.Legacy {
+				fmt.Println("Warning: the legacy Volvo ID server does not support offline_access; requesting it anyway")
+			}
+			scope += " " + offlineAccessScope
 		}
 
 		// Parse callback URL to get port and path
@@ -115,9 +122,15 @@ var loginCmd = &cobra.Command{
 
 		// Start local server to receive callback
 		mux := http.NewServeMux()
-		server := &http.Server{Addr: ":" + port, Handler: mux, TLSConfig: tlsConfig}
+		httpServer := &http.Server{Addr: ":" + port, Handler: mux, TLSConfig: tlsConfig}
 		mux.HandleFunc(callbackPath, func(w http.ResponseWriter, r *http.Request) {
-			code := r.URL.Query().Get("code")
+			query := r.URL.Query()
+			if oauthErr := query.Get("error"); oauthErr != "" {
+				errChan <- fmt.Errorf("authorization failed: %s: %s", oauthErr, query.Get("error_description"))
+				w.Write([]byte("Authorization failed: " + oauthErr + ". See the terminal for details. You can close this window."))
+				return
+			}
+			code := query.Get("code")
 			if code == "" {
 				errChan <- fmt.Errorf("no authorization code received")
 				w.Write([]byte("Error: No authorization code received. You can close this window."))
@@ -130,9 +143,9 @@ var loginCmd = &cobra.Command{
 		go func() {
 			var err error
 			if useHttps {
-				err = server.ListenAndServeTLS("", "")
+				err = httpServer.ListenAndServeTLS("", "")
 			} else {
-				err = server.ListenAndServe()
+				err = httpServer.ListenAndServe()
 			}
 			if err != http.ErrServerClosed {
 				errChan <- err
@@ -140,12 +153,24 @@ var loginCmd = &cobra.Command{
 		}()
 
 		// Open browser to auth URL
-		authUrl := buildAuthUrl(clientId, callbackUrl, codeChallenge)
+		authUrl := buildAuthUrl(server, clientId, callbackUrl, codeChallenge, scope, loginForcePrompt)
+		fmt.Printf("Auth server: %s\n", server.Name)
+		fmt.Printf("Requested scope: %s\n", scope)
 		fmt.Printf("Callback URL: %s\n", callbackUrl)
 		fmt.Printf("Listening on port: %s\n", port)
-		fmt.Println("Opening browser for Volvo authentication...")
-		fmt.Printf("If browser doesn't open, visit: %s\n\n", authUrl)
-		openBrowser(authUrl)
+		fmt.Println()
+		fmt.Println("The Remember me box is only shown when the browser has no Volvo ID session.")
+		fmt.Println("If you go straight through without a sign-in form, you get a 12 h session.")
+		if loginPrivate {
+			fmt.Println("Opening a private browser window for Volvo authentication...")
+			if !openPrivateBrowser(authUrl) {
+				fmt.Println("Could not open a private window: open one yourself and paste the URL below.")
+			}
+		} else {
+			fmt.Println("Opening browser for Volvo authentication (use --private for a fresh private window)...")
+			openBrowser(authUrl)
+		}
+		fmt.Printf("If the browser doesn't open, visit: %s\n\n", authUrl)
 
 		// Wait for callback or timeout
 		var authCode string
@@ -153,34 +178,38 @@ var loginCmd = &cobra.Command{
 		case authCode = <-codeChan:
 			fmt.Println("Authorization code received!")
 		case err := <-errChan:
-			server.Shutdown(context.Background())
+			httpServer.Shutdown(context.Background())
 			return err
 		case <-time.After(5 * time.Minute):
-			server.Shutdown(context.Background())
+			httpServer.Shutdown(context.Background())
 			return fmt.Errorf("timeout waiting for authorization")
 		}
 
-		server.Shutdown(context.Background())
-
-		// Exchange code for tokens
-		fmt.Println("Exchanging authorization code for tokens...")
-		tokens, err := exchangeCodeForToken(volvoTokenUrl, authCode, clientId, clientSecret, callbackUrl, codeVerifier)
-		if err != nil {
-			return fmt.Errorf("failed to exchange code for token: %w", err)
-		}
-
-		// Save tokens
-		viper.Set("token", tokens.AccessToken)
-		viper.Set("refreshToken", tokens.RefreshToken)
-		viper.Set("tokenExpiresAt", time.Now().Add(time.Duration(tokens.ExpiresIn)*time.Second).Unix())
-
-		if err := viper.WriteConfig(); err != nil {
-			return fmt.Errorf("failed to save tokens: %w", err)
-		}
-
-		fmt.Println("Login successful! Tokens saved to config.")
-		return nil
+		httpServer.Shutdown(context.Background())
+		return finishLogin(server, authCode, clientId, clientSecret, callbackUrl, codeVerifier)
 	},
+}
+
+// finishLogin exchanges the code for tokens and records the sign-in.
+func finishLogin(server volvoIdServer, code string, clientId string, clientSecret string, callbackUrl string, codeVerifier string) error {
+	fmt.Println("Exchanging authorization code for tokens...")
+	tokens, err := exchangeCodeForToken(server, code, clientId, clientSecret, callbackUrl, codeVerifier)
+	if err != nil {
+		return fmt.Errorf("failed to exchange code for token: %w", err)
+	}
+
+	saveTokens(tokens)
+	now := time.Now()
+	viper.Set("signedInAt", now.UTC().Format(time.RFC3339))
+	addHistory(historyEntry{At: now, Event: "sign-in", RefreshExpiresIn: tokens.RefreshExpiresIn})
+
+	if err := saveConfig(); err != nil {
+		return fmt.Errorf("failed to save tokens: %w", err)
+	}
+
+	fmt.Printf("Login successful! Tokens saved to the %s profile.\n", activeProfile)
+	printTokenSummary(tokens)
+	return nil
 }
 
 // generateCodeVerifier creates a random code verifier for PKCE
@@ -199,49 +228,44 @@ func generateCodeChallenge(verifier string) string {
 	return base64.RawURLEncoding.EncodeToString(hash[:])
 }
 
-func buildAuthUrl(clientId string, redirectUri string, codeChallenge string) string {
+func buildAuthUrl(server volvoIdServer, clientId string, redirectUri string, codeChallenge string, scope string, forcePrompt bool) string {
 	params := url.Values{
 		"client_id":             {clientId},
 		"redirect_uri":          {redirectUri},
 		"response_type":         {"code"},
-		"scope":                 {oauthScopes},
+		"scope":                 {scope},
 		"code_challenge":        {codeChallenge},
 		"code_challenge_method": {"S256"},
 	}
-	return volvoAuthUrl + "?" + params.Encode()
+	if forcePrompt {
+		// Ask for credentials even with an existing Volvo ID browser session.
+		// Keycloak then shows a re-login form without the "Remember me" box.
+		params.Set("prompt", "login")
+	}
+	return server.AuthUrl + "?" + params.Encode()
 }
 
-func exchangeCodeForToken(tokenUrl string, code string, clientId string, clientSecret string, redirectUri string, codeVerifier string) (*TokenResponse, error) {
+func exchangeCodeForToken(server volvoIdServer, code string, clientId string, clientSecret string, redirectUri string, codeVerifier string) (*TokenResponse, error) {
 	data := url.Values{
 		"grant_type":    {"authorization_code"},
 		"code":          {code},
 		"redirect_uri":  {redirectUri},
-		"client_id":     {clientId},
-		"client_secret": {clientSecret},
 		"code_verifier": {codeVerifier},
 	}
+	return requestToken(server, data, clientId, clientSecret)
+}
 
-	resp, err := http.PostForm(tokenUrl, data)
-	if err != nil {
-		return nil, err
+func saveTokens(tokens *TokenResponse) {
+	now := time.Now()
+	viper.Set("token", tokens.AccessToken)
+	viper.Set("refreshToken", tokens.RefreshToken)
+	viper.Set("tokenExpiresAt", now.Add(time.Duration(tokens.ExpiresIn)*time.Second).Unix())
+	if tokens.RefreshExpiresIn > 0 {
+		viper.Set("refreshTokenExpiresAt", now.Add(time.Duration(tokens.RefreshExpiresIn)*time.Second).Unix())
+	} else {
+		viper.Set("refreshTokenExpiresAt", 0)
 	}
-	defer resp.Body.Close()
-
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, err
-	}
-
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("token request failed: %s", string(body))
-	}
-
-	var tokens TokenResponse
-	if err := json.Unmarshal(body, &tokens); err != nil {
-		return nil, err
-	}
-
-	return &tokens, nil
+	viper.Set("scope", tokens.Scope)
 }
 
 func openBrowser(url string) {
@@ -257,6 +281,41 @@ func openBrowser(url string) {
 	if cmd != nil {
 		cmd.Start()
 	}
+}
+
+// openPrivateBrowser opens the URL in a new private window of an installed
+// browser, so that no existing Volvo ID session skips the sign-in form.
+func openPrivateBrowser(url string) bool {
+	type candidate struct {
+		name string
+		args []string
+	}
+	var candidates []candidate
+	switch runtime.GOOS {
+	case "darwin":
+		candidates = []candidate{
+			{"open", []string{"-na", "Google Chrome", "--args", "--incognito", url}},
+			{"open", []string{"-na", "Microsoft Edge", "--args", "--inprivate", url}},
+			{"open", []string{"-na", "Firefox", "--args", "--private-window", url}},
+		}
+	case "linux":
+		candidates = []candidate{
+			{"google-chrome", []string{"--incognito", url}},
+			{"chromium", []string{"--incognito", url}},
+			{"firefox", []string{"--private-window", url}},
+		}
+	case "windows":
+		candidates = []candidate{
+			{"cmd", []string{"/c", "start", "chrome", "--incognito", url}},
+			{"cmd", []string{"/c", "start", "msedge", "--inprivate", url}},
+		}
+	}
+	for _, c := range candidates {
+		if err := exec.Command(c.name, c.args...).Run(); err == nil {
+			return true
+		}
+	}
+	return false
 }
 
 func generateSelfSignedCert(hostname string) (certPem string, keyPem string, err error) {
@@ -328,7 +387,7 @@ func getTlsConfig() (*tls.Config, error) {
 		// Save generated cert to config
 		viper.Set("tlsCert", certPem)
 		viper.Set("tlsKey", keyPem)
-		if err := viper.WriteConfig(); err != nil {
+		if err := saveConfig(); err != nil {
 			fmt.Printf("Warning: could not save generated certificate to config: %v\n", err)
 		} else {
 			fmt.Println("Self-signed certificate saved to config.")
@@ -344,5 +403,9 @@ func getTlsConfig() (*tls.Config, error) {
 }
 
 func init() {
+	loginCmd.Flags().BoolVar(&loginOffline, "offline", false, "Also request the offline_access scope (a refresh token not tied to the login session)")
+	loginCmd.Flags().StringVar(&loginScope, "scope", "", "Override the requested scopes (space separated)")
+	loginCmd.Flags().BoolVar(&loginPrivate, "private", false, "Open the sign-in page in a new private browser window (Chrome, Edge or Firefox), so the Remember me box is shown")
+	loginCmd.Flags().BoolVar(&loginForcePrompt, "prompt-login", false, "Always ask for credentials. With an existing Volvo ID browser session this shows a re-login form without the Remember me box; sign out or use a private window to get it")
 	rootCmd.AddCommand(loginCmd)
 }

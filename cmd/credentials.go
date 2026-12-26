@@ -17,8 +17,6 @@ package cmd
 
 import (
 	"fmt"
-	"os"
-	"path/filepath"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
@@ -35,8 +33,23 @@ var (
 var credentialsCmd = &cobra.Command{
 	Use:   "credentials",
 	Short: "Set and save Volvo API credentials",
-	Long:  `Set and save your Volvo API credentials to the config file. Credentials are stored in ~/.go-volvo.yaml by default. We need both a VCC API key and a 'test' token from the developer portal.`,
+	Long: `Set and save your Volvo API credentials to the config file (~/.go-volvo.yaml by default).
+
+The config file holds two sets of credentials side by side: "legacy" for an
+application published before the Volvo ID migration (client ID starting with
+dc-) and "new" for one published after it (client ID starting with vid-dc-).
+A client ID goes to the matching profile automatically; use --profile to
+choose another. The profile you save to becomes the default.`,
 	RunE: func(cmd *cobra.Command, args []string) error {
+		target := activeProfile
+		if profileChoice == "" && credClientId != "" {
+			target = profileForClientId(credClientId)
+		}
+		if target != activeProfile {
+			useProfile(target)
+		}
+		viper.Set("profile", target)
+
 		if vccApiKey != "" {
 			viper.Set("vccApiKey", vccApiKey)
 		}
@@ -53,26 +66,13 @@ var credentialsCmd = &cobra.Command{
 			viper.Set("callbackUrl", callbackUrl)
 		}
 
-		configFile := viper.ConfigFileUsed()
-		if configFile == "" {
-			home, err := os.UserHomeDir()
-			if err != nil {
-				return fmt.Errorf("failed to get home directory: %w", err)
-			}
-			configFile = filepath.Join(home, ".go-volvo.yaml")
-			viper.SetConfigFile(configFile)
+		if err := saveConfig(); err != nil {
+			return fmt.Errorf("failed to save credentials: %w", err)
 		}
 
-		err := viper.WriteConfig()
-		if err != nil {
-			// Config file might not exist yet, try SafeWriteConfig
-			err = viper.SafeWriteConfig()
-			if err != nil {
-				return fmt.Errorf("failed to save credentials: %w", err)
-			}
-		}
-
-		fmt.Println("Credentials saved to", configFile)
+		configFile, _ := configFilePath()
+		fmt.Printf("Credentials saved to the %s profile in %s (now the default)\n", target, configFile)
+		announceProfile()
 		return nil
 	},
 }

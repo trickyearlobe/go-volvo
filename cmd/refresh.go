@@ -16,10 +16,7 @@ limitations under the License.
 package cmd
 
 import (
-	"encoding/json"
 	"fmt"
-	"io"
-	"net/http"
 	"net/url"
 	"time"
 
@@ -43,54 +40,58 @@ var refreshCmd = &cobra.Command{
 			return fmt.Errorf("no refresh token found. Run 'go-volvo login' first")
 		}
 
-		tokens, err := refreshAccessToken(volvoTokenUrl, refreshToken, clientId, clientSecret)
+		announceProfile()
+		tokens, err := refreshOnce()
 		if err != nil {
-			return fmt.Errorf("failed to refresh token: %w", err)
+			return err
 		}
-
-		viper.Set("token", tokens.AccessToken)
-		viper.Set("refreshToken", tokens.RefreshToken)
-		viper.Set("tokenExpiresAt", time.Now().Add(time.Duration(tokens.ExpiresIn)*time.Second).Unix())
-
-		if err := viper.WriteConfig(); err != nil {
-			return fmt.Errorf("failed to save tokens: %w", err)
-		}
-
 		fmt.Println("Token refreshed successfully!")
-		fmt.Printf("New access token expires in: %d seconds which is at %s\n", tokens.ExpiresIn, time.Now().Add(time.Duration(tokens.ExpiresIn)*time.Second).Format(time.RFC3339))
+		printSessionAge()
+		printTokenSummary(tokens)
 		return nil
 	},
 }
 
-func refreshAccessToken(tokenUrl string, refreshToken string, clientId string, clientSecret string) (*TokenResponse, error) {
+// refreshOnce refreshes the active profile's tokens, records the result in
+// its history and saves the config.
+func refreshOnce() (*TokenResponse, error) {
+	server := serverForProfile(activeProfile)
+	tokens, err := refreshAccessToken(server, viper.GetString("refreshToken"), viper.GetString("clientId"), viper.GetString("clientSecret"))
+	if err != nil {
+		addHistory(historyEntry{At: time.Now(), Event: "refresh failed", Error: err.Error()})
+		if saveErr := saveConfig(); saveErr != nil {
+			fmt.Printf("Warning: %v\n", saveErr)
+		}
+		return nil, fmt.Errorf("failed to refresh token: %w", err)
+	}
+	saveTokens(tokens)
+	addHistory(historyEntry{At: time.Now(), Event: "refresh", RefreshExpiresIn: tokens.RefreshExpiresIn})
+	if err := saveConfig(); err != nil {
+		return nil, fmt.Errorf("failed to save tokens: %w", err)
+	}
+	return tokens, nil
+}
+
+// printSessionAge shows how long ago the user signed in, which is what the
+// 12 hour limit of a default session counts from.
+func printSessionAge() {
+	at, ok := signedInAt()
+	if !ok {
+		return
+	}
+	age := time.Since(at)
+	fmt.Printf("Signed in: %s (%s ago)\n", at.UTC().Format(time.RFC3339), age.Round(time.Minute))
+	if age > defaultSessionMax {
+		fmt.Println("This session has outlived the 12 h limit of a default session.")
+	}
+}
+
+func refreshAccessToken(server volvoIdServer, refreshToken string, clientId string, clientSecret string) (*TokenResponse, error) {
 	data := url.Values{
 		"grant_type":    {"refresh_token"},
 		"refresh_token": {refreshToken},
-		"client_id":     {clientId},
-		"client_secret": {clientSecret},
 	}
-
-	resp, err := http.PostForm(tokenUrl, data)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, err
-	}
-
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("token refresh failed: %s", string(body))
-	}
-
-	var tokens TokenResponse
-	if err := json.Unmarshal(body, &tokens); err != nil {
-		return nil, err
-	}
-
-	return &tokens, nil
+	return requestToken(server, data, clientId, clientSecret)
 }
 
 func init() {

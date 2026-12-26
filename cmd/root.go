@@ -43,6 +43,7 @@ func Execute() {
 func init() {
 	cobra.OnInitialize(initConfig)
 	rootCmd.PersistentFlags().StringVar(&cfgFile, "config", "", "config file (default is $HOME/.go-volvo.yaml)")
+	rootCmd.PersistentFlags().StringVarP(&profileChoice, "profile", "p", "", "Credentials to use: legacy (dc- client ID, volvoid.eu.volvocars.com) or new (vid-dc- client ID, auth.volvocars.com). Defaults to the one chosen with 'go-volvo use'")
 }
 
 // initConfig reads in config file and ENV variables if set.
@@ -58,4 +59,5 @@ func initConfig() {
 	}
 	viper.AutomaticEnv() // read in environment variables that match the viper spec
 	viper.ReadInConfig()
+	cobra.CheckErr(loadProfiles())
 }

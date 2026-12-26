@@ -41,7 +41,7 @@ func TestBuildAuthUrl(t *testing.T) {
 	redirectUri := "http://localhost:8089/callback"
 	codeChallenge := "test-code-challenge"
 
-	authUrl := buildAuthUrl(clientId, redirectUri, codeChallenge)
+	authUrl := buildAuthUrl(legacyVolvoIdServer, clientId, redirectUri, codeChallenge, connectedVehicleScopes, false)
 
 	parsed, err := url.Parse(authUrl)
 	if err != nil {
@@ -98,7 +98,7 @@ func TestExchangeCodeForToken(t *testing.T) {
 	}))
 	defer server.Close()
 
-	tokens, err := exchangeCodeForToken(server.URL, "test-auth-code", "test-client-id", "test-client-secret", "http://localhost:8089/callback", "test-code-verifier")
+	tokens, err := exchangeCodeForToken(volvoIdServer{TokenUrl: server.URL, Legacy: true}, "test-auth-code", "test-client-id", "test-client-secret", "http://localhost:8089/callback", "test-code-verifier")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}

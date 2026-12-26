@@ -70,6 +70,7 @@ func makeVolvoRequest(url string, method string, data string) ([]byte, int, erro
 	if apiKey == "" {
 		return nil, 0, fmt.Errorf("vccApiKey not set. Run 'go-volvo credentials --vcc-api-key' first")
 	}
+	announceProfile()
 	token := viper.GetString("token")
 	if token == "" {
 		return nil, 0, fmt.Errorf("token not set. Run 'go-volvo credentials --token' first")

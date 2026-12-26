@@ -60,11 +60,8 @@ func completeSavedScopes(cmd *cobra.Command, args []string, toComplete string) (
 
 // completeVins asks the Volvo API for the account's cars.
 func completeVins(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
-	body, status, err := makeVolvoRequest(joinUrl(volvoApiBaseUrl, "/connected-vehicle/v2/vehicles"), "GET", "")
-	if err != nil || status != 200 {
-		return nil, cobra.ShellCompDirectiveNoFileComp
-	}
-	return parseVins(body), cobra.ShellCompDirectiveNoFileComp
+	vins, _ := listVins()
+	return vins, cobra.ShellCompDirectiveNoFileComp
 }
 
 func parseVins(body []byte) []string {

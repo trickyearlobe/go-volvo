@@ -75,6 +75,21 @@ your cars' VINs.
 
 ## Set up
 
+The quickest way is the guided setup:
+
+```bash
+go-volvo setup
+```
+
+It opens the Volvo developer portal, tells you what to create there, asks for
+the application's VCC API key, client ID and client secret (the secret is not
+shown as you type), signs you in, and lists your cars to show it all works.
+Run it again to change anything; Enter keeps a saved value.
+
+The portal itself can't be automated (it blocks automated browsers), so you
+create and publish the application there by hand. The same steps without the
+wizard:
+
 1. Sign in to the [Volvo developer portal](https://developer.volvocars.com/account/)
    with your Volvo ID (`go-volvo portal` opens it) and create an application.
    Note its VCC API key.
@@ -112,6 +127,7 @@ the default; `-p legacy|new` picks it for one command.
 
 | Command | What it does |
 |---|---|
+| `setup` | Guided setup: portal, credentials, sign-in and a test |
 | `credentials` | Save a client ID, secret, VCC API key or test token |
 | `login` | Sign in with your Volvo ID (`--browser`, `--private`, `--scope`) |
 | `refresh` | Get a new access token with the refresh token |

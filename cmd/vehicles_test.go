@@ -32,3 +32,13 @@ func TestVehiclesCommandExists(t *testing.T) {
 	}
 }
 
+
+func TestParseVins(t *testing.T) {
+	got := parseVins([]byte(`{"data":[{"vin":"YV1AAA"},{"vin":"YV1BBB"}]}`))
+	if len(got) != 2 || got[0] != "YV1AAA" || got[1] != "YV1BBB" {
+		t.Errorf("parseVins = %v", got)
+	}
+	if parseVins([]byte("not json")) != nil {
+		t.Error("expected nil for bad JSON")
+	}
+}

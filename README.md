@@ -52,6 +52,17 @@ go build .        # makes ./go-volvo
 go test ./...     # optional; the browser tests need Chrome
 ```
 
+### Tab completion
+
+```bash
+go-volvo autocomplete
+```
+
+installs tab completion for your shell (zsh, bash or fish; for PowerShell it
+prints the line to add to your profile). Open a new terminal and press Tab
+after `go-volvo ` to see the commands, flags, profiles, scope presets and
+your cars' VINs.
+
 `login --browser` needs Google Chrome (or Edge or Brave, see
 [TECH-DETAILS.md](TECH-DETAILS.md#go-volvos-browser-window)).
 
@@ -112,6 +123,7 @@ the default; `-p legacy|new` picks it for one command.
 | `watch` | Refresh on a schedule and record when the session ends |
 | `jwt` | Decode the access or refresh token |
 | `portal` | Open the developer portal in your browser |
+| `autocomplete` | Install tab completion for your shell |
 
 `go-volvo <command> --help` has the details.
 

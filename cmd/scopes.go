@@ -188,9 +188,10 @@ var scopesAddCmd = &cobra.Command{
 }
 
 var scopesRemoveCmd = &cobra.Command{
-	Use:   "remove <scope...>",
-	Short: "Stop requesting these scopes",
-	Args:  cobra.MinimumNArgs(1),
+	Use:               "remove <scope...>",
+	ValidArgsFunction: completeSavedScopes,
+	Short:             "Stop requesting these scopes",
+	Args:              cobra.MinimumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		drop := map[string]bool{}
 		for _, s := range splitScopeArgs(args) {
@@ -225,10 +226,11 @@ var scopesResetCmd = &cobra.Command{
 }
 
 var scopesPresetCmd = &cobra.Command{
-	Use:   "preset <name>",
-	Short: "Request a known set of scopes",
-	Long:  "Request a known set of scopes. Presets:\n\n" + scopePresetList(),
-	Args:  cobra.ExactArgs(1),
+	Use:               "preset <name>",
+	ValidArgsFunction: completeScopePresets,
+	Short:             "Request a known set of scopes",
+	Long:              "Request a known set of scopes. Presets:\n\n" + scopePresetList(),
+	Args:              cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		preset, ok := scopePresets[args[0]]
 		if !ok {

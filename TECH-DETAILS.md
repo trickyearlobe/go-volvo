@@ -161,6 +161,7 @@ private window of Chrome, Edge or Firefox.
 | `cmd/status.go`, `cmd/watch.go` | Status, reports and session measurement |
 | `cmd/raw.go`, `cmd/vehicles.go`, `cmd/dump.go` | API requests |
 | `cmd/credentials.go`, `cmd/import.go`, `cmd/portal.go`, `cmd/jwt.go` | The other commands |
+| `cmd/autocomplete.go`, `cmd/completion.go` | Installing tab completion; completion of flag values and arguments |
 | `cmd/version.go` | `--version`, set by the release build |
 
 ## Building and testing

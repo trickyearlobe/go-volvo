@@ -84,5 +84,6 @@ func getDumpEndpoints() map[string]string {
 func init() {
 	rootCmd.AddCommand(dumpCmd)
 	dumpCmd.Flags().StringVarP(&vinNumber, "vin", "v", "", "Vehicle Identification Number")
+	cobra.CheckErr(dumpCmd.RegisterFlagCompletionFunc("vin", completeVins))
 	dumpCmd.MarkFlagRequired("vin")
 }

@@ -211,7 +211,14 @@ func maskClientId(clientId string) string {
 
 // announceProfile tells the user which credentials a command uses. It writes
 // to stderr so that JSON output on stdout stays clean.
+var announced bool
+
+// announceProfile says once per run which credentials are in use.
 func announceProfile() {
+	if announced {
+		return
+	}
+	announced = true
 	clientId := viper.GetString("clientid")
 	server := serverForProfile(activeProfile)
 	fmt.Fprintf(os.Stderr, "Using %s credentials (client %s, %s)\n", strings.ToUpper(activeProfile), maskClientId(clientId), server.Name)
